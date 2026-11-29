@@ -4,6 +4,7 @@
     python run_audit.py --root REPO --phase build            # Dockerfiles + compose files (static)
     python run_audit.py --root REPO --phase deploy           # build + running containers (local daemon)
     python run_audit.py --root REPO --phase deploy --image app:sha   # + image scan (trivy/grype: network)
+    python run_audit.py --root REPO --coolify-snapshot FILE [--project NAME ...]   # + live Coolify checks (any phase)
     common: [--format md|json|sarif] [--out FILE] [--strict] [--daemon-rotation]
 
 Host checks are separate: run audit_host.py on the server.
@@ -41,6 +42,8 @@ def main() -> int:
     ap.add_argument("--format", choices=("md", "json", "sarif"), default="md")
     ap.add_argument("--out")
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--coolify-snapshot", help="Snapshot JSON from the Coolify MCP read tools (references/17-coolify.md)")
+    ap.add_argument("--project", action="append", default=[], help="With --coolify-snapshot: only these Coolify projects")
     args = ap.parse_args()
     extra = (["--config", args.config] if args.config else [])
     merged = Report(tool=f"container-standards {args.phase}", root=str(Path(args.root).resolve()))
@@ -53,6 +56,11 @@ def main() -> int:
             merged.merge(run_json([str(HERE / "scan_image.py"), "--image", args.image], "scan_image"))
         else:
             merged.skipped.append("Image vulnerability scan not run (pass --image; trivy/grype download a vulnerability DB)")
+    if args.coolify_snapshot:
+        cool = run_json([str(HERE / "audit_coolify.py"), "--snapshot", args.coolify_snapshot,
+                         *(x for p in args.project for x in ("--project", p))], "audit_coolify")
+        merged.merge(cool)
+        merged.meta["live_checked"] = cool.meta.get("live_checked", [])
     merged.not_checked.append("Host daemon settings: run audit_host.py on the server (Linux)")
     merged.dedupe()
     text = merged.render(args.format)

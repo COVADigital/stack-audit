@@ -130,7 +130,7 @@ Never call `control`, `deploy`, `cancel_deployment`, `rollback_application`, any
    - service: `get_service`, `list_service_applications` + `get_service_application`, `list_service_databases` + `get_service_database`, `list_env_keys`, `list_storages`;
    - standalone database: `get_database`, `list_env_keys`, `list_storages`, `list_database_backups`, and for each schedule the first page of `list_backup_executions`, newest first.
 4. `get_vulnerabilities` with `action: list`, and copy each resource's `security` object onto it.
-5. Write the snapshot to `<scratchpad>` (Claude Code's session scratchpad; elsewhere, a temporary folder outside the repository) and run `scripts/audit_coolify.py --snapshot <file>`.
+5. Write the snapshot to `<scratchpad>` (Claude Code's session scratchpad; elsewhere, a temporary folder outside the repository) and run `scripts/audit_coolify.py --snapshot <file>`, or `scripts/run_audit.py --root <repo> --coolify-snapshot <file>` for one report with the static checks. The ASVS checklist (owasp-security `compliance_checklist.py`) takes the same `--coolify-snapshot`.
 
 Snapshot shape (`snapshot_version` 1):
 
@@ -147,7 +147,7 @@ Snapshot shape (`snapshot_version` 1):
                 "applications": [{"name": "n8n", "image": "n8nio/n8n:1.80.0", "ports": ""}],
                 "databases": [{"name": "postgresql", "image": "postgres:17-alpine", "is_public": false}],
                 "env_keys": [], "storages": [], "security": {}}],
-  "databases": [{"name": "shop-db", "project": "Shop", "is_public": false, "image": "postgres:17",
+  "databases": [{"name": "shop-db", "project": "Shop", "is_public": false, "image": "postgres:17", "enable_ssl": true,
                  "backups": [{"enabled": true, "save_s3": true, "executions": [{"status": "success", "created_at": "2026-11-15"}]}],
                  "env_keys": [], "storages": [], "security": {}}]
 }
@@ -155,7 +155,7 @@ Snapshot shape (`snapshot_version` 1):
 
 Save `get_*` data as returned, with these exceptions. Never save env values, `get_env_values` output, commands (`*_command`, scheduled task commands), raw Compose files, Dockerfiles, custom labels or nginx configuration, or database URLs. The audit refuses a snapshot with secret-shaped fields. With **read:sensitive**, keep `custom_docker_run_options` on the application and set `read_sensitive: true`. The audit only matches flags (`--privileged`, `--cap-add`, Docker socket mounts, host namespaces) and never prints the options.
 
-What the live checks add: `cool.01` (published ports), `cool.02` (public databases), `cool.06`–`cool.11`, `host.01` (pending security updates, reboot needed, Docker packages), `sup.01` (scanning off, vulnerable images), `ops.02` (standalone database backup schedules, failed or missing runs, local-only backups), `ops.03` (healthcheck off), `run.06` (no limits), `img.01` (untagged images), and `run.01`/`run.03`/`run.05` from docker run options. Coolify has no backup API for databases inside service stacks, so those stay manual.
+What the live checks add: `cool.01` (published ports), `cool.02` (public databases), `cool.06`–`cool.11`, `host.01` (pending security updates, reboot needed, Docker packages), `sup.01` (scanning off, vulnerable images), `ops.02` (standalone database backup schedules, failed or missing runs, local-only backups), `ops.03` (healthcheck off), `run.06` (no limits), `img.01` (untagged images), and `run.01`/`run.03`/`run.05` from docker run options. Standalone databases also get `cool.01` (`ports_mappings`), `ops.03`, `run.06` and `cool.10`, and a public one without TLS (`enable_ssl: false`) is called out in `cool.02`. The newest backup run is chosen by `created_at`, not list order. Coolify has no backup API for databases inside service stacks, so those stay manual.
 
 ---
 

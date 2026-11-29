@@ -2,12 +2,13 @@
 """ASVS 5.0 self-assessment checklist, pre-filled from audit findings. Read-only.
 
     python compliance_checklist.py --root APP [--level 1|2|3] [--evidence report.json ...] [--no-run]
+                                   [--coolify-snapshot FILE [--project NAME ...]]
                                    [--config FILE] [--format md|json] [--out FILE] [--clone PATH] [--data-dir DIR] [--asvs PATH]
 
 1. map_controls decides which ASVS 5.0 sections apply to the project.
 2. Evidence: unless --no-run, runs web-standards `--phase review`, data-standards (if a database is used) and (if Docker files exist) container-standards
    `--phase build`. All are local static audits: no network. Add more with --evidence (JSON from any run_audit.py,
-   e.g. a publish run with --url).
+   e.g. a publish run with --url). --coolify-snapshot adds the live Coolify checks to the container-standards run.
 3. Status per section: `not met` (error findings), `partial` (warn findings), else `not assessed`. A clean audit is
    never `met`: it lists which automated checks ran without findings, and a human or Claude finishes the assessment.
 4. With the ASVS release JSON installed, each in-scope section lists its requirements up to --level. Section findings
@@ -44,8 +45,8 @@ DISCLAIMER = ("This is a self-assessment against OWASP ASVS 5.0. It is not an au
               "or attestation of compliance.")
 
 
-def run_audit(script: Path, root: str, phase: str | None, config: str | None) -> Report:
-    cmd = [sys.executable, str(script), "--root", root, *(["--phase", phase] if phase else []), "--format", "json"]
+def run_audit(script: Path, root: str, phase: str | None, config: str | None, extra: list[str] = ()) -> Report:
+    cmd = [sys.executable, str(script), "--root", root, *(["--phase", phase] if phase else []), "--format", "json", *extra]
     if config:
         cmd += ["--config", config]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -80,7 +81,7 @@ def assess(cm, reports: list[Report], books: list[RuleBook], catalog: dict,
     findings = [f for r in reports for f in r.findings]
     ran: set[str] = set()
     for r in reports:
-        ran |= rules_ran(prefixes_run(r), books)
+        ran |= rules_ran(prefixes_run(r), books) | set(r.meta.get("live_checked", []))
     sheets = catalog["sheets"]
     rows = []
     for a in cm.asvs:
@@ -223,6 +224,8 @@ def main() -> int:
     ap.add_argument("--out")
     ap.add_argument("--clone")
     ap.add_argument("--data-dir")
+    ap.add_argument("--coolify-snapshot", help="Coolify snapshot JSON (container-standards references/17-coolify.md)")
+    ap.add_argument("--project", action="append", default=[], help="With --coolify-snapshot: only these Coolify projects")
     ap.add_argument("--asvs", help="Path to the ASVS release JSON (default ~/.claude/data/owasp-asvs/)")
     args = ap.parse_args()
     root = Path(args.root)
@@ -249,9 +252,11 @@ def main() -> int:
     if not args.no_run:
         reports.append(run_audit(WEB / "scripts" / "run_audit.py", str(root), "review", args.config))
         sources.append("web-standards review (static)")
-        if cm.container_root:
-            reports.append(run_audit(CONTAINER / "scripts" / "run_audit.py", cm.container_root, "build", args.config))
-            sources.append("container-standards build (static)")
+        cool = ["--coolify-snapshot", args.coolify_snapshot, *(x for p in args.project for x in ("--project", p))]             if args.coolify_snapshot else []
+        if cm.container_root or cool:
+            reports.append(run_audit(CONTAINER / "scripts" / "run_audit.py", cm.container_root or str(root), "build",
+                                     args.config, cool))
+            sources.append("container-standards build (static)" + (" + Coolify snapshot (live)" if cool else ""))
         if "db" in cm.signals:
             reports.append(run_audit(DATA / "scripts" / "run_audit.py", str(root), None, args.config))
             sources.append("data-standards (static)")

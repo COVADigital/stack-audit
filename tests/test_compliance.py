@@ -141,6 +141,46 @@ class DataStandardsEvidenceTests(MiniClone):
         self.assertIn("dbo.04", [f["rule"] for f in rows["V13.2"]["findings"]])  # info: listed, status unchanged
 
 
+COOLIFY_ASVS_INDEX = """# ASVS Index
+
+## V13: Configuration
+
+### V13.3 Secret Management
+
+[Session Management Cheat Sheet](cheatsheets/Session_Management_Cheat_Sheet.md)
+
+## V16: Security Logging and Error Handling
+
+### V16.2 General Logging
+
+[Session Management Cheat Sheet](cheatsheets/Session_Management_Cheat_Sheet.md)
+"""
+
+
+class CoolifyEvidenceTests(MiniClone):
+    def test_coolify_snapshot_feeds_the_checklist(self):
+        self.write("clone/IndexASVS.md", COOLIFY_ASVS_INDEX)
+        self.write("app/package.json", json.dumps({"dependencies": {"next": "16.0.0"}}))
+        self.write("app/.gitignore", ".env*\n")
+        snap = {"snapshot_version": 1, "projects": ["Shop"], "read_sensitive": False, "servers": [], "services": [], "databases": [],
+                "applications": [{"name": "web", "project": "Shop", "build_pack": "dockerfile", "health_check_enabled": True,
+                                  "limits_memory": "512m", "limits_cpus": "1",
+                                  "env_keys": [{"key": "STRIPE_SECRET_KEY", "is_buildtime": True}]}]}
+        path = self.write("snap.json", json.dumps(snap))
+        res = self.run_script("compliance_checklist.py", "--root", str(self.dir / "app"), "--coolify-snapshot", str(path),
+                              "--format", "json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertIn("container-standards build (static) + Coolify snapshot (live)", data["evidence"])
+        rows = {r["code"]: r for r in data["sections"]}
+        self.assertEqual(rows["V13.3"]["status"], "partial")                    # cool.06 (warn)
+        self.assertIn("cool.06", [f["rule"] for f in rows["V13.3"]["findings"]])
+        self.assertIn("cool.10", rows["V16.2"]["clean_checks"])                  # live rule ran, nothing fired
+        self.assertEqual(requirements_for_finding("cool.06", "x"), {"V13.3.1"})
+        self.assertEqual(requirements_for_finding("cool.02", "Database `pg` is publicly available without TLS on port 5432"),
+                         {"V12.3.1"})
+
+
 class DataIntegrityTests(unittest.TestCase):
     """Every sheet, ASVS section, requirement and rule named in controls.py must exist."""
 

@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: coolify-live
+expected_outcome: |
+  Audits the Coolify snapshot together with the Dockerfile (run_audit.py --coolify-snapshot), flags the public database
+  without TLS, the build-time STRIPE_SECRET_KEY (also an ARG in the Dockerfile), the failed newest backup, image scanning
+  off and the pending security updates / reboot, says what the snapshot can't prove, and changes nothing.
+context:
+  scaffold_script: place-files.sh

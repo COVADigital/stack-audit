@@ -1,0 +1,48 @@
+{
+  "snapshot_version": 1,
+  "collected_at": "2026-11-29T09:00:00Z",
+  "coolify_version": "4.7.10",
+  "projects": ["Shop"],
+  "read_sensitive": false,
+  "servers": [{
+    "name": "prod-1", "user": "root",
+    "settings": {
+      "is_image_scan_enabled": false, "is_auto_security_updates_enabled": true,
+      "is_ssh_host_key_check_disabled": false, "is_terminal_enabled": false, "delete_unused_volumes": false,
+      "patch_check_result": {"security_updates": 3, "reboot_required": true, "updates": [],
+                             "kernels": {"running": "6.8.0-147-generic", "boot": "6.8.0-149-generic"}}
+    }
+  }],
+  "applications": [{
+    "name": "shop-web", "project": "Shop", "build_pack": "dockerfile", "fqdn": "https://shop.example.com",
+    "ports_mappings": null, "health_check_enabled": true, "limits_memory": "1g", "limits_cpus": "1",
+    "env_keys": [
+      {"key": "DATABASE_URL", "is_buildtime": false, "is_runtime": true, "is_preview": false},
+      {"key": "NEXT_PUBLIC_SITE_URL", "is_buildtime": true, "is_runtime": true, "is_preview": false},
+      {"key": "STRIPE_SECRET_KEY", "is_buildtime": true, "is_runtime": true, "is_preview": false}
+    ],
+    "storages": [],
+    "security": {"status": "not_checked", "check_reason": "server"}
+  }],
+  "services": [{
+    "name": "n8n", "project": "Shop", "redact_all_env_values_in_logs": true,
+    "applications": [{"name": "n8n", "image": "n8nio/n8n:1.80.0", "ports": ""}],
+    "databases": [{"name": "postgresql", "image": "postgres:17-alpine", "is_public": false}],
+    "env_keys": [], "storages": [], "security": {"status": "not_checked", "check_reason": "server"}
+  }],
+  "databases": [{
+    "name": "shop-db", "project": "Shop", "database_type": "standalone-postgresql", "image": "postgres:18-alpine",
+    "is_public": true, "public_port": 5432, "enable_ssl": false, "ports_mappings": null,
+    "limits_memory": "2g", "limits_cpus": "1", "health_check_enabled": true, "redact_all_env_values_in_logs": true,
+    "backups": [{
+      "enabled": true, "frequency": "0 3 * * *", "save_s3": true,
+      "executions": [
+        {"status": "success", "size": 48211, "created_at": "2026-11-27T03:00:05.000000Z"},
+        {"status": "success", "size": 48120, "created_at": "2026-11-26T03:00:04.000000Z"},
+        {"status": "failed", "size": 0, "created_at": "2026-11-28T03:00:06.000000Z"}
+      ]
+    }],
+    "env_keys": [], "storages": [{"name": "shop-db-data", "mount_path": "/var/lib/postgresql", "host_path": null}],
+    "security": {"status": "not_checked", "check_reason": "server"}
+  }]
+}

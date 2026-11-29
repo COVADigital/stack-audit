@@ -61,13 +61,13 @@ python ${CLAUDE_PLUGIN_ROOT}/skills/owasp-security/scripts/check_freshness.py --
 
 ```bash
 python ${CLAUDE_PLUGIN_ROOT}/skills/owasp-security/scripts/map_controls.py --root <app> --data-dir ${CLAUDE_PLUGIN_DATA}             # signals -> sheets, ASVS sections, Top 10
-python ${CLAUDE_PLUGIN_ROOT}/skills/owasp-security/scripts/compliance_checklist.py --root <app> --data-dir ${CLAUDE_PLUGIN_DATA}        [--level 2] [--evidence publish.json ...] [--out asvs-self-assessment.md]
+python ${CLAUDE_PLUGIN_ROOT}/skills/owasp-security/scripts/compliance_checklist.py --root <app> --data-dir ${CLAUDE_PLUGIN_DATA}        [--level 2] [--evidence publish.json ...] [--coolify-snapshot <file>] [--out asvs-self-assessment.md]
 ```
 
 - `map_controls.py` is the scoping step: which sheets apply and why (for example "dependency `better-auth`" or "`type="file"` in src/..."), which ASVS sections are in or out of scope, and the Top 10 categories covered.
 - `compliance_checklist.py` runs the **local static** audits of web-standards (`review`) and container-standards (`build`), maps their findings to ASVS sections, and pre-fills status: `not met` (error findings), `partial` (warnings), otherwise `not assessed`. It never marks a section `met`. Rows list which automated checks ran clean, but a human or you must finish each one.
 - With the ASVS release file installed, the report is **requirement level**: each in-scope section lists its requirements up to `--level` (L1 ⊂ L2 ⊂ L3). A requirement is `not met` / `partial` only when a finding maps to it exactly (cookie without `Secure` → V3.3.1); everything else stays `not assessed` with the section's findings as related evidence. Never mark a requirement met or not met from a section finding alone.
-- Live evidence (headers, TLS) needs a publish run with `--url`, which contacts the site, so **ask first**. Then pass its JSON with `--evidence`. Use `--no-run` to rely only on `--evidence` files.
+- Live evidence (headers, TLS) needs a publish run with `--url`, which contacts the site, so **ask first**. Then pass its JSON with `--evidence`. For a Coolify deployment, pass a snapshot collected per container-standards `references/17-coolify.md` with `--coolify-snapshot` (live checks such as public databases, build-time secrets, log redaction; rules it checked without a finding are listed as clean). Use `--no-run` to rely only on `--evidence` files.
 - Then work through the `not assessed` rows with `find_sheets.py --asvs <section>` and `read_section.py`, following `references/compliance-method.md`. Results are always a **self-assessment**, never a claim of compliance or certification.
 
 ## 4. Keeping the data current

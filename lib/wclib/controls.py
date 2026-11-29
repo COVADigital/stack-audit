@@ -90,8 +90,9 @@ EVIDENCE: dict[str, tuple[str, ...]] = {
     "run.01": ("V13.2",), "run.03": ("V13.2",), "run.04": ("V13.2",), "run.05": ("V13.2",), "run.08": ("V13.2",),
     "run.09": ("V13.2",), "cnet.01": ("V13.2",), "cnet.02": ("V13.2",), "cnet.03": ("V13.2",),
     "csec.01": ("V13.3",), "csec.02": ("V13.3",), "csec.03": ("V13.3",), "csec.04": ("V13.3",), "csec.05": ("V13.3",),
-    "csec.06": ("V13.3",), "csec.07": ("V13.2",), "host.02": ("V13.2",), "host.06": ("V13.2",), "cool.01": ("V13.2",), "cool.02": ("V13.2",),
-    "cool.04": ("V13.3",), "cool.05": ("V13.2",),
+    "csec.06": ("V13.3",), "csec.07": ("V13.2",), "host.02": ("V13.2",), "host.06": ("V13.2",), "cool.01": ("V13.2",), "cool.02": ("V13.2", "V12.3"),
+    "cool.04": ("V13.3",), "cool.05": ("V13.2",), "cool.06": ("V13.3",), "cool.07": ("V15.2",), "cool.08": ("V13.2",),
+    "cool.10": ("V16.2",),  # cool.09/cool.11 (volume data loss) have no ASVS section
     "dbs.06": ("V11.4",), "dbo.03": ("V12.3",), "dbo.04": ("V13.2",),
     "dbh.01": ("V15.2",), "dbh.02": ("V13.2",), "dbh.03": ("V13.2",), "dbh.04": ("V13.2",), "dbh.05": ("V12.3",),
     "dbh.06": ("V13.2",), "dbh.07": ("V13.2",), "dbh.08": ("V13.2", "V15.2"), "dbh.09": ("V8.2", "V14.2"),
@@ -146,6 +147,9 @@ REQUIREMENT_EVIDENCE: list[tuple[str, str | None, tuple[str, ...]]] = [
     ("csec.05", None, ("V13.3.1",)),
     ("csec.07", None, ("V13.2.1",)),
     ("sup.01", None, ("V15.2.1",)),
+    ("cool.02", r"without TLS", ("V12.3.1",)),
+    ("cool.06", None, ("V13.3.1",)),  # secrets passed to the build can land in image history
+    ("cool.10", None, ("V16.2.5",)),
     ("dbs.06", None, ("V11.4.2",)),
     ("dbo.03", r"disables SSL", ("V12.3.1",)),
     ("dbo.03", r"certificate verification", ("V12.3.2",)),

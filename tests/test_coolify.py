@@ -124,6 +124,66 @@ class CoolifyAuditTests(unittest.TestCase):
             self.assertNotIn("hunter2", str(ctx.exception))
         audit_coolify.check_safe(CLEAN)  # ids such as *_token_id are fine
 
+    def test_standalone_database_fields_from_coolify_4_7_10(self):
+        # Field names as get_database / list_database_backups / list_backup_executions returned them (2026-11-29).
+        db = {"name": "pg", "project": "Shop", "image": "postgres:18-alpine", "is_public": False, "public_port": None,
+              "ports_mappings": None, "limits_memory": "0", "limits_cpus": "0", "enable_ssl": False,
+              "health_check_enabled": True, "redact_all_env_values_in_logs": True,
+              "backups": [{"enabled": True, "frequency": "0 0 * * *", "save_s3": False, "s3_storage_uuids": [],
+                           "executions": [{"status": "success", "size": 1055, "created_at": "2026-11-29T16:45:12.000000Z"}]}],
+              "env_keys": [], "storages": [{"name": "pg-data", "mount_path": "/var/lib/postgresql", "host_path": None}],
+              "security": {"status": "not_checked"}}
+        snap = {**CLEAN, "servers": [], "applications": [], "services": [], "databases": [db]}
+        self.assertEqual(sorted((f.rule, f.severity) for f in run(snap).findings), [("ops.02", "info"), ("run.06", "info")])
+        db.update({"is_public": True, "public_port": 5432, "ports_mappings": "5433:5432", "health_check_enabled": False,
+                   "redact_all_env_values_in_logs": False})
+        msgs = {f.rule: f.message for f in run(snap).findings}
+        self.assertIn("without TLS", msgs["cool.02"])
+        for rule in ("cool.01", "ops.03", "cool.10"):
+            self.assertIn(rule, msgs)
+        db["enable_ssl"] = True
+        self.assertNotIn("without TLS", next(f.message for f in run(snap).findings if f.rule == "cool.02"))
+
+    def test_newest_backup_run_wins_whatever_the_order(self):
+        s = copy.deepcopy(CLEAN)
+        runs = [{"status": "success", "created_at": "2026-11-15T10:00:00Z"}, {"status": "failed", "created_at": "2026-11-14T10:00:00Z"}]
+        for order in (runs, runs[::-1]):
+            s["databases"][0]["backups"][0]["executions"] = order
+            self.assertEqual([f.rule for f in run(s).findings], [])
+        runs[0]["created_at"] = "2026-11-13T10:00:00Z"  # the success is now older, so the failed run is newest
+        self.assertEqual([(f.rule, f.severity) for f in run(s).findings], [("ops.02", "error")])
+
+    def test_live_checked_follows_snapshot_contents(self):
+        self.assertIn("cool.07", run(CLEAN).meta["live_checked"])
+        self.assertIn("run.03", run(CLEAN).meta["live_checked"])  # read_sensitive + an application
+        no_server = {**CLEAN, "servers": [], "read_sensitive": False}
+        live = run(no_server).meta["live_checked"]
+        self.assertNotIn("cool.07", live)
+        self.assertNotIn("run.03", live)
+        self.assertIn("ops.02", live)
+        self.assertEqual(run({**no_server, "applications": [], "services": [], "databases": []}).meta["live_checked"], [])
+
+    def test_run_audit_merges_snapshot(self):
+        t = TempRepo("setUp")
+        t.setUp()
+        try:
+            snap = t.write("snap.json", json.dumps(bad_snapshot()))
+            t.write("repo/Dockerfile", "FROM node:22-alpine\n")
+            res = subprocess.run([sys.executable, str(SCRIPTS / "run_audit.py"), "--root", str(t.dir / "repo"),
+                                  "--coolify-snapshot", str(snap), "--format", "json"], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            data = json.loads(res.stdout)
+            rules = {f["rule"] for f in data["findings"]}
+            self.assertIn("cool.02", rules)       # live
+            self.assertIn("img.01", rules)        # live (untagged images) and static
+            self.assertIn("cool.07", data["meta"]["live_checked"])
+            res = subprocess.run([sys.executable, str(SCRIPTS / "run_audit.py"), "--root", str(t.dir / "repo"),
+                                  "--coolify-snapshot", str(snap), "--project", "Nope", "--format", "json"],
+                                 capture_output=True, text=True, encoding="utf-8")
+            self.assertNotIn("cool.10", {f["rule"] for f in json.loads(res.stdout)["findings"]})
+        finally:
+            t.tearDown()
+
     def test_cli(self):
         t = TempRepo("setUp")
         t.setUp()

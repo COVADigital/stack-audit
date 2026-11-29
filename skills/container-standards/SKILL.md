@@ -33,6 +33,7 @@ python ${CLAUDE_PLUGIN_ROOT}/skills/container-standards/scripts/audit_compose.py
 python ${CLAUDE_PLUGIN_ROOT}/skills/container-standards/scripts/audit_runtime.py    [--all]                                # the same rules on real containers
 python ${CLAUDE_PLUGIN_ROOT}/skills/container-standards/scripts/scan_image.py --dockerfile <path> | --image <name:tag>     # hadolint / trivy / grype if installed
 python ${CLAUDE_PLUGIN_ROOT}/skills/container-standards/scripts/audit_coolify.py --snapshot <file> [--project NAME]       # Coolify live checks from a snapshot (§4)
+python ${CLAUDE_PLUGIN_ROOT}/skills/container-standards/scripts/run_audit.py --root <repo> --phase build --coolify-snapshot <file>   # static + Coolify live checks in one report
 python3 audit_host.py                                                # ON THE LINUX SERVER, run by the user
 ```
 

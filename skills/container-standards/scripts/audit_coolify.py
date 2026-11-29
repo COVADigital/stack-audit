@@ -31,6 +31,8 @@ FORBIDDEN_KEY = re.compile(
     r"|^command$|_command$|^(docker_compose_raw|docker_compose|dockerfile|custom_labels|custom_nginx_configuration)$",
     re.I)
 URL_CREDENTIALS = re.compile(r"://[^/\s:@]+:[^@\s/]+@")
+SERVER_RULES = {"host.01", "sup.01", "cool.07", "cool.08", "cool.09"}
+RESOURCE_RULES = {"cool.01", "cool.02", "cool.06", "cool.10", "cool.11", "sup.01", "ops.03", "run.06", "img.01"}
 BUILDS = {"nixpacks", "dockerfile", "dockercompose", "static", "railpack"}  # build packs that run a build
 DOCKER_FLAGS = (  # (pattern on custom_docker_run_options, rule, message)
     (re.compile(r"(^|\s)--privileged(\s|=true|$)"), "run.03", "runs privileged (custom docker run options)"),
@@ -98,6 +100,11 @@ class CoolifyAudit:
         r = self.report
         r.meta.update({"coolify_version": snap.get("coolify_version"), "projects": snap.get("projects", []),
                        "resources": {"applications": len(apps), "services": len(services), "databases": len(dbs)}})
+        # rules this snapshot could actually check; the ASVS checklist lists them as clean when nothing fired
+        live = set(SERVER_RULES if snap.get("servers") else ())
+        if apps or services or dbs:
+            live |= RESOURCE_RULES | ({"ops.02"} if dbs else set()) | ({"run.01", "run.03", "run.05"} if snap.get("read_sensitive") and apps else set())
+        r.meta["live_checked"] = sorted(live)
         if any(s.get("databases") for s in services):
             r.not_checked.append("Backups of databases inside service stacks (`ops.02`): Coolify has no API for them; check in the UI")
         if not snap.get("read_sensitive"):
@@ -200,12 +207,21 @@ class CoolifyAudit:
 
     def public_db(self, d: dict, label: str, where: str) -> None:
         if d.get("is_public"):
-            self.add("cool.02", f"Database `{label}` is publicly available on port {d.get('public_port') or '?'}", where)
+            self.add("cool.02", f"Database `{label}` is publicly available{' without TLS' if d.get('enable_ssl') is False else ''} "
+                                f"on port {d.get('public_port') or '?'}", where)
 
     def database(self, d: dict) -> None:
         name = d.get("name", "?")
         where = f"database/{name}"
         self.public_db(d, name, where)
+        if d.get("ports_mappings"):
+            self.add("cool.01", f"Database `{name}` publishes host ports {d['ports_mappings']} (reachable even when not public)", where)
+        if "limits_memory" in d and unlimited(d.get("limits_memory")) and unlimited(d.get("limits_cpus")):
+            self.add("run.06", f"Database `{name}` has no memory or CPU limit", where, severity="info")
+        if d.get("health_check_enabled") is False:
+            self.add("ops.03", f"Database `{name}` has its healthcheck turned off", where)
+        if d.get("redact_all_env_values_in_logs") is False:
+            self.add("cool.10", f"Database `{name}` does not redact env values in logs", where)
         if untagged(d.get("image")):
             self.add("img.01", f"Database `{name}` uses image `{d.get('image')}` with no version tag", where)
         schedules = [b for b in d.get("backups") or [] if b.get("enabled", True)]
@@ -213,7 +229,8 @@ class CoolifyAudit:
             self.add("ops.02", f"Database `{name}` has no enabled backup schedule", where)
         for b in schedules:
             runs = b.get("executions") or []
-            last = runs[0] if runs else None
+            # newest run by timestamp: the API's list order is not documented
+            last = max(runs, key=lambda e: str(e.get("created_at") or "")) if runs else None
             if last is None:
                 self.add("ops.02", f"Backup schedule of `{name}` has never run", where)
             elif str(last.get("status", "")).lower() == "failed":

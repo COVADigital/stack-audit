@@ -203,6 +203,8 @@ python skills/data-standards/scripts/run_audit.py --root path/to/app --pg-snapsh
 
 # Dockerfiles and Compose files
 python skills/container-standards/scripts/run_audit.py --root path/to/repo --phase build
+# + live Coolify checks from a snapshot the agent collects with the Coolify MCP read tools (see the add-on below)
+python skills/container-standards/scripts/run_audit.py --root path/to/repo --phase build --coolify-snapshot /tmp/coolify.json
 
 # OWASP: find the right sheet, read one section, check citations in a document
 python skills/owasp-security/scripts/find_sheets.py "csrf server actions"
