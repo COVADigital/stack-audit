@@ -12,7 +12,7 @@ from .textutil import LineIndex, mask_js
 TEST_FILE = re.compile(r"(^|/)(__tests__|__mocks__|e2e|tests?|cypress|playwright)(/|$)|\.(test|spec|stories)\.[cm]?[jt]sx?$")
 JSX_EXTS = (".tsx", ".jsx", ".js", ".mjs")
 _TAG_OPEN = re.compile(r"<([A-Za-z][\w.:-]*)(?=[\s/>])")
-_DIRECTIVE = re.compile(r"""^\s*(?:(?://[^\n]*|/\*.*?\*/)\s*)*['"]use (client|server)['"]""", re.S)
+_DIRECTIVE = re.compile(r"""['"]use (client|server)['"]""")
 
 
 def is_test_file(rel: str) -> bool:
@@ -21,7 +21,22 @@ def is_test_file(rel: str) -> bool:
 
 def directive(text: str) -> str | None:
     """'client' / 'server' if the module starts with that directive."""
-    m = _DIRECTIVE.match(text)
+    # A loop, not one regex: the regex form backtracked exponentially on comment-heavy files (CSS).
+    i, n = 0, len(text)
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                return None
+            i = j + 2
+        else:
+            break
+    m = _DIRECTIVE.match(text, i)
     return m.group(1) if m else None
 
 

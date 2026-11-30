@@ -1,6 +1,7 @@
 import unittest
 
 from helpers import PLUGIN_ROOT  # noqa: F401  (sets sys.path)
+from wclib.jsscan import directive
 from wclib.textutil import LineIndex, glob_match, mask_css_comments, mask_hash_comments, mask_js
 
 
@@ -103,6 +104,25 @@ class GlobTests(unittest.TestCase):
 
     def test_dot_slash_prefix(self):
         self.assertTrue(glob_match(".env", "./.env"))
+
+
+class DirectiveTests(unittest.TestCase):
+    def test_after_comments(self):
+        self.assertEqual(directive("// header // with slashes\n/* a */\n'use client';\nx"), "client")
+        self.assertEqual(directive('\n  "use server"\n'), "server")
+
+    def test_not_first_statement(self):
+        self.assertIsNone(directive("import x from 'y';\n'use client';"))
+        self.assertIsNone(directive("// note: 'use client' here\nconst a = 1;"))
+        self.assertIsNone(directive("/* unterminated 'use client'"))
+
+    def test_comment_heavy_file_is_fast(self):
+        # The old regex backtracked exponentially here (seen on a real globals.css).
+        import time
+        css = "/* a */\n/* b */\n" * 40 + ".x { color: red; }\n"
+        start = time.time()
+        self.assertIsNone(directive(css))
+        self.assertLess(time.time() - start, 0.5)
 
 
 if __name__ == "__main__":
