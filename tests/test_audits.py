@@ -215,6 +215,110 @@ export default async function Page({ searchParams }) {
         self.assertNotIn("sec.22", self.rules_in(d, "ok/page.tsx"))
         self.assertNotIn("sec.22", self.rules_in(d, "guarded/page.tsx"))
 
+    def test_better_auth_config(self):
+        self.write("lib/auth.ts", """
+import { betterAuth } from "better-auth";
+export const auth = betterAuth({
+  secret: "dev-secret-123",
+  trustedOrigins: ["https://app.example.com", "*"],
+  emailAndPassword: { enabled: true, minPasswordLength: 6 },
+  socialProviders: { github: { clientId: process.env.GH_ID, clientSecret: "abc123" } },
+  rateLimit: { enabled: false, window: 10 },
+  account: { skipStateCookieCheck: true, accountLinking: { allowDifferentEmails: true, requireLocalEmailVerified: false } },
+  advanced: {
+    disableCSRFCheck: true,
+    disableOriginCheck: true,
+    useSecureCookies: false,
+    defaultCookieAttributes: { httpOnly: false, sameSite: "none" },
+  },
+});""")
+        self.write("lib/auth-good.ts", """
+import { betterAuth } from "better-auth";
+export const auth = betterAuth({
+  secret: process.env.BETTER_AUTH_SECRET,
+  trustedOrigins: ["https://*.example.com"],
+  emailAndPassword: { enabled: true, minPasswordLength: 12 },
+  socialProviders: { github: { clientId: process.env.GH_ID, clientSecret: process.env.GH_SECRET } },
+  rateLimit: { storage: "database" },
+  // advanced: { disableCSRFCheck: true },
+  advanced: { useSecureCookies: true, disableCSRFCheck: process.env.NODE_ENV === "test" },
+});""")
+        # Same options outside a betterAuth() config are someone else's: not flagged.
+        self.write("lib/other.ts", 'export const cfg = { disableCSRFCheck: true, secret: "x" };')
+        self.write("app/actions.ts", """
+'use server';
+import { headers } from "next/headers";
+import { getSessionCookie } from "better-auth/cookies";
+export async function del() { if (!getSessionCookie(await headers())) throw new Error("no"); }""")
+        self.write("proxy.ts", """
+import { getSessionCookie } from "better-auth/cookies";
+export function proxy(req) { if (!getSessionCookie(req)) return NextResponse.redirect(new URL("/login", req.url)); }""")
+        d = self.run_audit()
+        bad = [f for f in d["findings"] if f["rule"] == "sec.24" and f["file"] == "lib/auth.ts"]
+        msgs = " | ".join(f["message"] for f in bad)
+        for needle in ("disableCSRFCheck", "disableOriginCheck", "contains '*'", "useSecureCookies", "httpOnly: false",
+                       "SameSite=None", "rate limiting is disabled", "skipStateCookieCheck", "allowDifferentEmails",
+                       "requireLocalEmailVerified", "minPasswordLength 6", "`secret` is hard-coded", "`clientSecret` is hard-coded"):
+            self.assertIn(needle, msgs)
+        self.assertEqual(len(bad), 13)
+        self.assertEqual({f["severity"] for f in bad if "SameSite" in f["message"] or "allowDifferentEmails" in f["message"]}, {"warn"})
+        self.assertNotIn("sec.24", self.rules_in(d, "auth-good.ts"))
+        self.assertNotIn("sec.24", self.rules_in(d, "other.ts"))
+        self.assertTrue(any("getSessionCookie" in m for m in self.messages(d, "sec.24")))
+        self.assertIn("sec.24", self.rules_in(d, "actions.ts"))
+        self.assertNotIn("sec.24", self.rules_in(d, "proxy.ts"))
+
+    def test_sanity(self):
+        self.write("package.json", json.dumps({"name": "app", "dependencies": {"next": "16.1.0", "next-sanity": "11.0.0"}}))
+        self.write("app/api/revalidate/route.ts", """
+import { parseBody } from "next-sanity/webhook";
+export async function POST(req) {
+  const { isValidSignature, body } = await parseBody(req);
+  if (isValidSignature === false) return new Response("no", { status: 401 });
+  revalidateTag(body._type, "max");
+}""")
+        self.write("app/api/webhooks/sanity/route.ts", """
+import { revalidateTag } from "next/cache";
+import type { SanityDocument } from "next-sanity";
+export async function POST(req) { const b = await req.json(); revalidateTag(b._type, "max"); return Response.json({}); }""")
+        self.write("app/api/revalidate-ok/route.ts", """
+import { parseBody } from "next-sanity/webhook";
+export async function POST(req) {
+  const { isValidSignature, body } = await parseBody(req, process.env.SANITY_REVALIDATE_SECRET);
+  if (!isValidSignature) return new Response("no", { status: 401 });
+  revalidateTag(body._type, "max");
+}""")
+        self.write("app/api/draft/route.ts", """
+import { draftMode } from "next/headers";
+export async function GET() { (await draftMode()).enable(); redirect("/"); }""")
+        self.write("app/api/draft-mode/enable/route.ts", """
+import { defineEnableDraftMode } from "next-sanity/draft-mode";
+export const { GET } = defineEnableDraftMode({ client: client.withConfig({ token: process.env.SANITY_API_READ_TOKEN }) });""")
+        self.write("components/Preview.tsx", """'use client';
+import { createClient } from "next-sanity";
+const c = createClient({ projectId: "p", dataset: "production", token: process.env.NEXT_PUBLIC_SANITY_TOKEN, ignoreBrowserTokenWarning: true });""")
+        self.write("lib/queries.ts", """
+import { client } from "@/sanity/client";
+const FIELDS = `title, slug`;
+export const bad = (slug) => client.fetch(`*[_type == "post" && slug.current == "${slug}"][0]`);
+export const bad2 = (ids) => client.fetch(`*[_id in ${JSON.stringify(ids)}]`);
+export const good = (slug) => client.fetch(`*[_type == "post" && slug.current == $slug][0]{${FIELDS}}`, { slug });
+export const good2 = () => client.fetch(`*[_type == "${POST_TYPE}"]`);
+export const url = (id) => fetch(`https://api.example.com/items/${id}`);""")
+        d = self.run_audit()
+        msgs = lambda part: [f["message"] for f in d["findings"] if f["rule"] == "sec.25" and part in f["file"]]
+        bad_hook = msgs("api/revalidate/route.ts")
+        self.assertTrue(any("parseBody() without" in m for m in bad_hook))
+        self.assertTrue(any("isValidSignature === false" in m for m in bad_hook))
+        self.assertTrue(any("without verifying the webhook signature" in m for m in msgs("webhooks/sanity")))
+        self.assertEqual(msgs("revalidate-ok"), [])
+        self.assertTrue(any("Draft mode is enabled without" in m for m in msgs("api/draft/route.ts")))
+        self.assertEqual(msgs("draft-mode/enable"), [])
+        prev = msgs("Preview.tsx")
+        self.assertTrue(any("Sanity token passed to a client" in m for m in prev))
+        self.assertTrue(any("ignoreBrowserTokenWarning" in m for m in prev))
+        self.assertEqual(sum("GROQ injection" in m for m in msgs("queries.ts")), 2)
+
     def test_weak_random(self):
         self.write("lib/bad.ts", """
 const resetToken = Math.random().toString(36).slice(2);

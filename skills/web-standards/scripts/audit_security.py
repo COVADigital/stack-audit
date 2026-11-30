@@ -161,6 +161,102 @@ class SecurityAudit:
                 self.add("sec.23", "Math.random() used for a value that must not be guessable", f, m.start(), confidence="medium",
                          fix_hint="crypto.randomUUID() or crypto.getRandomValues() (node:crypto randomBytes on the server)")
 
+    # ------------------------------------------------------------- sec.24 Better Auth configuration
+    def better_auth(self, f: JsFile) -> None:
+        code = f.code
+        if re.search(r"""from\s+['"]better-auth/cookies['"]""", code) \
+                and not re.search(r"(^|/)(src/)?(proxy|middleware)\.[cm]?[jt]s$", f.rel):
+            for m in re.finditer(r"\bgetSessionCookie\s*\(", code):
+                self.add("sec.24", "getSessionCookie() only checks that a session cookie exists, not that it is valid: anyone can set one",
+                         f, m.start(), confidence="medium",
+                         fix_hint="Use auth.api.getSession({ headers: await headers() }) here; keep getSessionCookie for optimistic redirects in proxy.ts")
+        if not (re.search(r"""from\s+['"]better-auth['"]""", code) and re.search(r"\bbetterAuth\s*\(", code)):
+            return
+        checks = [
+            (r"\bdisableCSRFCheck\s*:\s*true\b", "error",
+             "sec.24", "Better Auth `disableCSRFCheck: true` turns off CSRF and origin checks on every auth endpoint",
+             "Remove it; add the calling origin to trustedOrigins instead"),
+            (r"\bdisableOriginCheck\s*:\s*true\b", "error",
+             "sec.24", "Better Auth `disableOriginCheck: true` accepts any callbackURL/redirectTo (open redirect) and also turns off CSRF checks",
+             "Remove it; list every redirect origin in trustedOrigins"),
+            (r"\btrustedOrigins\s*:\s*\[[^\]]*['\"`]\*['\"`]", "error",
+             "sec.24", "Better Auth trustedOrigins contains '*': any site can call auth endpoints and be a redirect target",
+             "List exact origins, or a scoped wildcard such as https://*.example.com"),
+            (r"\buseSecureCookies\s*:\s*false\b", "error",
+             "sec.24", "Better Auth `useSecureCookies: false`: session cookies lose the Secure attribute",
+             "Remove it (cookies are Secure on HTTPS by default) or set it to true"),
+            (r"\bhttpOnly\s*:\s*false\b", "error",
+             "sec.24", "Better Auth cookie attributes set `httpOnly: false`: the session cookie is readable by any XSS",
+             "Keep the default HttpOnly session cookie"),
+            (r"\bsameSite\s*:\s*['\"`]none['\"`]", "warn",
+             "sec.24", "Better Auth cookie attributes set SameSite=None: cookies go with cross-site requests",
+             "Use 'lax' unless a cross-site embed really needs the session, then rely on trustedOrigins"),
+            (r"\brateLimit\s*:\s*\{[^{}]*\benabled\s*:\s*false\b", "warn",
+             "sec.24", "Better Auth rate limiting is disabled: sign-in, sign-up and reset can be brute-forced",
+             "Remove `enabled: false`; with several instances use storage 'database' or secondary storage"),
+            (r"\bskipStateCookieCheck\s*:\s*true\b", "error",
+             "sec.24", "Better Auth `skipStateCookieCheck: true`: the OAuth state is not bound to the browser (login CSRF)",
+             "Remove it"),
+            (r"\ballowDifferentEmails\s*:\s*true\b", "warn",
+             "sec.24", "Better Auth account linking `allowDifferentEmails: true` links accounts whose emails differ (account takeover risk)",
+             "Remove it unless linking is only done by a signed-in user through linkSocial()"),
+            (r"\brequireLocalEmailVerified\s*:\s*false\b", "warn",
+             "sec.24", "Better Auth `requireLocalEmailVerified: false`: an unverified pre-registered account can capture a victim's OAuth login",
+             "Remove it (the default is true)"),
+        ]
+        for pattern, sev, rule, msg, hint in checks:   # rule id sits on the message line for the ASVS pattern guard
+            for m in re.finditer(pattern, code):
+                self.add(rule, msg, f, m.start(), severity=sev, fix_hint=hint)
+        for m in re.finditer(r"\bminPasswordLength\s*:\s*(\d+)", code):
+            if int(m.group(1)) < 8:
+                self.add("sec.24", f"Better Auth minPasswordLength {m.group(1)} is below 8 characters", f, m.start(),
+                         fix_hint="Use at least 8 (15 if passwords are the only factor) and check breached passwords")
+        for m in re.finditer(r"""\b(secret|clientSecret)\s*:\s*(['"])[^'"\n]+\2""", code):
+            self.add("sec.24", f"Better Auth `{m.group(1)}` is hard-coded in source", f, m.start(),
+                     fix_hint="Read it from the environment (BETTER_AUTH_SECRET, provider secrets) and rotate the committed value")
+
+    # ------------------------------------------------------------- sec.25 Sanity: webhooks, previews, tokens, GROQ
+    def sanity(self, f: JsFile) -> None:
+        code = f.code
+        uses_sanity = bool(re.search(r"""from\s+['"](?:next-sanity|@sanity/|sanity['"/])""", code))
+        if not uses_sanity and not self.stack.categories.get("cms"):
+            return
+        for off, args in find_calls(f, r"\bparseBody"):
+            if "," not in args:
+                self.add("sec.25", "parseBody() without the webhook secret never verifies the signature (isValidSignature is null)", f, off,
+                         fix_hint="parseBody(req, process.env.SANITY_REVALIDATE_SECRET) and reject unless isValidSignature is true")
+        for m in re.finditer(r"isValidSignature\s*===?\s*false|false\s*===?\s*isValidSignature", code):
+            self.add("sec.25", "Webhook check `isValidSignature === false` lets unsigned requests through (a missing signature gives null)", f, m.start(),
+                     fix_hint="if (!isValidSignature) return new Response('Invalid signature', { status: 401 })")
+        if (uses_sanity and re.search(r"(^|/)app/.*(webhook|revalidat)[^/]*/(.*/)?route\.[cm]?[jt]sx?$", f.rel)
+                and re.search(r"\b(revalidateTag|revalidatePath|updateTag)\s*\(", code)
+                and not re.search(r"parseBody|isValidSignature|SIGNATURE_HEADER_NAME", code)):
+            self.add("sec.25", "Sanity webhook route revalidates without verifying the webhook signature: anyone can trigger it", f, 0,
+                     confidence="medium", fix_hint="Use parseBody from next-sanity/webhook with the webhook secret")
+        m = re.search(r"\bdraftMode\s*\(\s*\)\s*\)?\s*\.enable\s*\(|\.enable\s*\(\s*\)", code)
+        if (m and re.search(r"\bdraftMode\s*\(", code)
+                and not re.search(r"validatePreviewUrl|defineEnableDraftMode|secret", code, re.I)):
+            self.add("sec.25", "Draft mode is enabled without validating a preview secret: anyone can read unpublished drafts", f, m.start(),
+                     fix_hint="export const { GET } = defineEnableDraftMode({ client: client.withConfig({ token }) })")
+        if uses_sanity and f.directive == "client":
+            for m in re.finditer(r"\btoken\s*:", f.code_nostr):
+                self.add("sec.25", "Sanity token passed to a client in a Client Component: it ships to every browser", f, m.start(),
+                         fix_hint="Keep tokens in a server-only module; for live preview use defineLive's browserToken (sent only in draft mode)")
+        for m in re.finditer(r"\bignoreBrowserTokenWarning\s*:\s*true\b", code):
+            self.add("sec.25", "ignoreBrowserTokenWarning: true hides a Sanity token being used in the browser", f, m.start(), severity="warn",
+                     fix_hint="Remove it and keep the token server-side")
+        for t in re.finditer(r"`[^`]*`", code):
+            q = t.group(0)
+            if "*[" not in q and "_type" not in q:
+                continue
+            for m in re.finditer(r"""(?:==|!=|[<>]=?|\bmatch|\bin)\s*["']?\$\{([^}]*)\}|["']\$\{([^}]*)\}""", q):
+                expr = (m.group(1) or m.group(2) or "").strip()
+                if re.fullmatch(r"[A-Z][A-Z0-9_]*", expr):   # module constant, not input
+                    continue
+                self.add("sec.25", "GROQ query built with template interpolation (GROQ injection): pass values as $params", f,
+                         t.start() + m.start(), confidence="medium", fix_hint="client.fetch(`*[slug.current == $slug][0]`, { slug })")
+                break
+
     # ------------------------------------------------------------- sec.06 / sec.07 cookies & storage
     def cookies_and_storage(self, f: JsFile) -> None:
         # Also `const store = await cookies(); store.set(...)` (the usual Next 15+/16 form).
@@ -450,6 +546,8 @@ class SecurityAudit:
             self.secrets_in_code(f)
             self.open_redirects(f)
             self.weak_random(f)
+            self.better_auth(f)
+            self.sanity(f)
             third_party += self.markup(f)
         for f in self.html_files:
             self.xss(f)

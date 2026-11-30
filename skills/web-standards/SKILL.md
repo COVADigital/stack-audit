@@ -8,7 +8,7 @@ allowed-tools: Bash(python ${CLAUDE_PLUGIN_ROOT}/scripts/stack_profile.py *), Ba
 
 > **Codex and other agents:** `${CLAUDE_PLUGIN_ROOT}` in the commands below is the plugin root, two folders above this SKILL.md (the session-start hook also prints it as "Plugin root"). Claude Code fills it in; elsewhere, substitute the absolute path.
 
-Every **Rule** line in `references/` is a requirement. Findings and advice cite rule IDs such as `sec.16`, meaning section 16 of `08-security.md`. `references/rule-index.md` lists all 179 rules, with how each one is checked.
+Every **Rule** line in `references/` is a requirement. Findings and advice cite rule IDs such as `sec.16`, meaning section 16 of `08-security.md`. `references/rule-index.md` lists all 181 rules, with how each one is checked.
 
 ## 0. Detect the stack first (always)
 
@@ -78,7 +78,7 @@ Single domains: `audit_security.py` (sec), `audit_git.py` (git), `audit_a11y_i18
 - **Triage before reporting.** Open the file for every `confidence: medium/low` finding and confirm it. Drop false positives, and say how many you dropped. Real-repo trials showed common false-positive shapes (auth inside wrapper helpers, validation in another module), so read the surrounding code.
 - Report findings grouped by severity: severity · `rule-id` · `file:line` · problem · fix. Don't paste raw JSON.
 
-**Manual rules** (55 of 179, listed under each report's "Not checked"): walk them in `rule-index.md` for the domains the change touches, and give your assessment.
+**Manual rules** (55 of 181, listed under each report's "Not checked"): walk them in `rule-index.md` for the domains the change touches, and give your assessment.
 
 Always end with **"Not checked"**: each script's `not_checked` list plus anything you couldn't assess. Never imply coverage you didn't have.
 

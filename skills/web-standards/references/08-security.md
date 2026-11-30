@@ -347,6 +347,76 @@ const code = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('b
 
 ---
 
+## 24. Better Auth Configuration
+**What:** Better Auth's defaults are safe: CSRF and origin checks, Secure + HttpOnly + SameSite=Lax cookies, rate limiting in production and verified-email account linking. Most of its security bugs come from options that switch those defaults off, and from treating a cookie's presence as a session.
+
+```ts
+// lib/auth.ts
+import 'server-only';
+export const auth = betterAuth({
+  secret: process.env.BETTER_AUTH_SECRET,          // ❌ secret: 'dev-secret'
+  baseURL: process.env.BETTER_AUTH_URL,
+  trustedOrigins: ['https://app.example.com'],     // ❌ ['*']
+  emailAndPassword: { enabled: true, minPasswordLength: 12, requireEmailVerification: true },
+  rateLimit: { storage: 'database' },              // ❌ enabled: false; memory storage is per instance
+  // ❌ advanced: { disableCSRFCheck: true, disableOriginCheck: true, useSecureCookies: false }
+  // ❌ account: { skipStateCookieCheck: true, accountLinking: { allowDifferentEmails: true } }
+});
+
+// ❌ app/actions.ts: proves nothing, anyone can send a cookie with that name
+if (!getSessionCookie(await headers())) throw new Error('Unauthorized');
+// ✅ validates the session against the database (or the signed cookie cache)
+const session = await auth.api.getSession({ headers: await headers() });
+if (!session) throw new Error('Unauthorized');
+```
+
+**Checklist:**
+- `secret` and provider `clientSecret` come from the environment, never from source
+- `trustedOrigins` lists exact origins (scoped wildcards such as `https://*.example.com` are fine, `*` is not)
+- No `disableCSRFCheck`, `disableOriginCheck` (it disables CSRF too), `useSecureCookies: false`, `httpOnly: false` or `skipStateCookieCheck`
+- Rate limiting stays on. With several instances, use `storage: 'database'` or secondary storage, and behind a proxy or CDN set `advanced.ipAddress.ipAddressHeaders` to the header it really sets (otherwise every client may share one bucket)
+- `minPasswordLength` of at least 8 (15 when passwords are the only factor). Consider `requireEmailVerification` and the `haveIBeenPwned` plugin
+- Account linking: keep `allowDifferentEmails` off and `requireLocalEmailVerified` on; list only providers that verify email in `trustedProviders`
+- `getSessionCookie` is only for optimistic redirects in `proxy.ts`. Every page, route handler and Server Action calls `auth.api.getSession` and authorizes the resource (`sec.17`)
+- A long `session.cookieCache.maxAge` delays revocation: a revoked session keeps working until the cache expires
+
+**Rule:** Keep Better Auth's security defaults on (CSRF and origin checks, Secure/HttpOnly cookies, OAuth state cookie, rate limiting, verified-email linking), keep its secrets in the environment, and validate the session with `auth.api.getSession` wherever access is decided.
+
+---
+
+## 25. Sanity Content Security
+**What:** A Sanity site has four doors besides its pages: the revalidation webhook, the draft-mode route, API tokens and GROQ queries. An unsigned webhook lets anyone purge your cache on demand; an unchecked draft-mode route or a leaked read token publishes your drafts; a write token in the browser hands out your dataset; GROQ built with string interpolation is injectable like SQL.
+
+```ts
+// app/api/revalidate/route.ts
+import { parseBody } from 'next-sanity/webhook';
+export async function POST(req: NextRequest) {
+  const { isValidSignature, body } = await parseBody<{ _type: string }>(req, process.env.SANITY_REVALIDATE_SECRET);
+  if (!isValidSignature) return new Response('Invalid signature', { status: 401 }); // ❌ === false: a missing header gives null
+  revalidateTag(body!._type, 'max');
+  return Response.json({ ok: true });
+}
+
+// app/api/draft-mode/enable/route.ts: validates the Presentation tool's preview secret
+export const { GET } = defineEnableDraftMode({ client: client.withConfig({ token: process.env.SANITY_API_READ_TOKEN }) });
+// ❌ export async function GET() { (await draftMode()).enable(); redirect('/'); }
+
+// ❌ client.fetch(`*[_type == "post" && slug.current == "${slug}"][0]`)
+const post = await client.fetch(`*[_type == "post" && slug.current == $slug][0]`, { slug });
+```
+
+**Checklist:**
+- Webhooks: `parseBody(req, secret)` (or `isValidSignature` from `@sanity/webhook`) and reject unless the result is `true`. Set the same secret on the webhook in sanity.io/manage
+- Draft mode: enable it only through `defineEnableDraftMode` (or `validatePreviewUrl`); query drafts only when `draftMode().isEnabled`
+- Tokens: read and write tokens live in a `server-only` module and are never `NEXT_PUBLIC_`. Use a Viewer token for previews, an Editor token only where the server writes, and never `ignoreBrowserTokenWarning`. `defineLive`'s `browserToken` is sent only in draft mode
+- GROQ: pass every value as a `$param`; interpolate only constant fragments (projections) defined in code
+- A public dataset is readable by anyone, drafts excluded. Keep private data in a private dataset, and restrict CORS origins with credentials to the Studio's domains (`sec.04`)
+- Render rich text with Portable Text, never as raw HTML (`sec.01`)
+
+**Rule:** Verify the signature on every Sanity webhook, enable draft mode only after validating the preview secret, keep tokens on the server, and pass GROQ values as parameters.
+
+---
+
 ## OWASP mapping
 
 Each section links to the OWASP Cheat Sheet Series for depth (use the `owasp-security` skill to read the relevant section):
@@ -376,3 +446,5 @@ Each section links to the OWASP Cheat Sheet Series for depth (use the `owasp-sec
 | 21 | Server_Side_Request_Forgery_Prevention |
 | 22 | Unvalidated_Redirects_and_Forwards |
 | 23 | Cryptographic_Storage |
+| 24 | Authentication, Session_Management, Cross-Site_Request_Forgery_Prevention |
+| 25 | Injection_Prevention, Secrets_Management, Authorization |

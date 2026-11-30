@@ -94,7 +94,9 @@
       "20": ["auto", "info", ["Third_Party_Javascript_Management"]],
       "21": ["heuristic", "warn", ["Server_Side_Request_Forgery_Prevention"]],
       "22": ["heuristic", "warn", ["Unvalidated_Redirects_and_Forwards"]],
-      "23": ["heuristic", "warn", ["Cryptographic_Storage"]]
+      "23": ["heuristic", "warn", ["Cryptographic_Storage"]],
+      "24": ["auto", "error", ["Authentication", "Session_Management", "Cross-Site_Request_Forgery_Prevention"]],
+      "25": ["heuristic", "error", ["Injection_Prevention", "Secrets_Management", "Authorization"]]
     },
     "a11y": {
       "01": ["auto", "error"], "02": ["manual", "info"], "03": ["auto", "error"], "04": ["manual", "info"],

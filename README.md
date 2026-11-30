@@ -14,7 +14,7 @@ It gives your coding agent four skills, each with written standards, audit scrip
 
 | Skill | Covers | Use it for |
 |---|---|---|
-| `web-standards` | React / Next.js: rendering, performance, state, networking, caching, architecture, security, accessibility and i18n, git hygiene. 179 rules, tuned for Next.js 16 and React 19. | Reviewing a file or PR, planning a page's rendering and caching, a pre-launch audit |
+| `web-standards` | React / Next.js: rendering, performance, state, networking, caching, architecture, security, accessibility and i18n, git hygiene. 181 rules, tuned for Next.js 16 and React 19. | Reviewing a file or PR, planning a page's rendering and caching, a pre-launch audit |
 | `data-standards` | Postgres with Drizzle: schema design, migration safety (Drizzle Kit, Prisma and plain SQL migrations), push vs migrate, connections, roles, SSL, seeds, and PostgreSQL security hardening (patch level, pg_hba, TLS, roles and grants, row level security, views, functions, timeouts, logging) with an optional read-only snapshot of a live server. 48 rules. | Reviewing a schema or a migration before it runs, hardening a Postgres server, a database check before release |
 | `container-standards` | Dockerfiles, Compose stacks, networks, published ports, secrets, volumes, Docker hosts, Coolify (with optional live checks of a Coolify server). 59 rules. | Reviewing a Dockerfile or Compose file, hardening a stack before deploy |
 | `owasp-security` | The OWASP Cheat Sheet Series, ASVS 5.0 and the OWASP Top 10, from a local copy. | "What does OWASP recommend for X", citations for a security doc, an ASVS self-assessment |
