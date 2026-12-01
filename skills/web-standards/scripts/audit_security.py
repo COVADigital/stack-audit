@@ -165,7 +165,8 @@ class SecurityAudit:
     def better_auth(self, f: JsFile) -> None:
         code = f.code
         if re.search(r"""from\s+['"]better-auth/cookies['"]""", code) \
-                and not re.search(r"(^|/)(src/)?(proxy|middleware)\.[cm]?[jt]s$", f.rel):
+                and not re.search(r"(^|/)(src/)?(proxy|middleware)\.[cm]?[jt]s$", f.rel) \
+                and not re.search(r"\.getSession\s*\(", code):   # cookie as a fast path before the real check
             for m in re.finditer(r"\bgetSessionCookie\s*\(", code):
                 self.add("sec.24", "getSessionCookie() only checks that a session cookie exists, not that it is valid: anyone can set one",
                          f, m.start(), confidence="medium",
@@ -221,7 +222,10 @@ class SecurityAudit:
         uses_sanity = bool(re.search(r"""from\s+['"](?:next-sanity|@sanity/|sanity['"/])""", code))
         if not uses_sanity and not self.stack.categories.get("cms"):
             return
-        for off, args in find_calls(f, r"\bparseBody"):
+        # Request value compared with a server env value, or a hand-rolled HMAC: the route checks something.
+        env = r"process\.env\.(?!NODE_ENV\b|VERCEL_ENV\b|NEXT_RUNTIME\b)\w+"   # environment names are not secrets
+        env_check = re.search(rf"[!=]==[^;\n]*{env}|{env}[^;\n]*[!=]==|timingSafeEqual|createHmac", code)
+        for off, args in find_calls(f, r"\bparseBody(?:\s*<[^>()]*>)?"):
             if "," not in args:
                 self.add("sec.25", "parseBody() without the webhook secret never verifies the signature (isValidSignature is null)", f, off,
                          fix_hint="parseBody(req, process.env.SANITY_REVALIDATE_SECRET) and reject unless isValidSignature is true")
@@ -230,18 +234,22 @@ class SecurityAudit:
                      fix_hint="if (!isValidSignature) return new Response('Invalid signature', { status: 401 })")
         if (uses_sanity and re.search(r"(^|/)app/.*(webhook|revalidat)[^/]*/(.*/)?route\.[cm]?[jt]sx?$", f.rel)
                 and re.search(r"\b(revalidateTag|revalidatePath|updateTag)\s*\(", code)
-                and not re.search(r"parseBody|isValidSignature|SIGNATURE_HEADER_NAME", code)):
+                and not re.search(r"parseBody|isValidSignature|SIGNATURE_HEADER_NAME", code) and not env_check):
             self.add("sec.25", "Sanity webhook route revalidates without verifying the webhook signature: anyone can trigger it", f, 0,
                      confidence="medium", fix_hint="Use parseBody from next-sanity/webhook with the webhook secret")
-        m = re.search(r"\bdraftMode\s*\(\s*\)\s*\)?\s*\.enable\s*\(|\.enable\s*\(\s*\)", code)
-        if (m and re.search(r"\bdraftMode\s*\(", code)
+        # Only draftMode() itself or a variable holding it: `(await draftMode()).enable()` or `const d = await draftMode(); d.enable()`.
+        holders = re.findall(r"\b(\w+)\s*=\s*(?:await\s+)?draftMode\s*\(\s*\)", code)
+        target = r"draftMode\s*\(\s*\)\s*\)?" + "".join(rf"|\b{re.escape(h)}" for h in holders)
+        m = re.search(rf"(?:{target})\s*\.enable\s*\(", code)
+        if (m and not env_check and not AUTH_CALL.search(code)
                 and not re.search(r"validatePreviewUrl|defineEnableDraftMode|secret", code, re.I)):
             self.add("sec.25", "Draft mode is enabled without validating a preview secret: anyone can read unpublished drafts", f, m.start(),
                      fix_hint="export const { GET } = defineEnableDraftMode({ client: client.withConfig({ token }) })")
-        if uses_sanity and f.directive == "client":
-            for m in re.finditer(r"\btoken\s*:", f.code_nostr):
-                self.add("sec.25", "Sanity token passed to a client in a Client Component: it ships to every browser", f, m.start(),
-                         fix_hint="Keep tokens in a server-only module; for live preview use defineLive's browserToken (sent only in draft mode)")
+        if f.directive == "client":   # also catches a project-local client module (`@/sanity/client`)
+            for off, args in find_calls(f, r"\b(?:createClient|withConfig)"):
+                if re.search(r"\btoken\s*:", args):
+                    self.add("sec.25", "Sanity token passed to a client in a Client Component: it ships to every browser", f, off,
+                             fix_hint="Keep tokens in a server-only module; for live preview use defineLive's browserToken (sent only in draft mode)")
         for m in re.finditer(r"\bignoreBrowserTokenWarning\s*:\s*true\b", code):
             self.add("sec.25", "ignoreBrowserTokenWarning: true hides a Sanity token being used in the browser", f, m.start(), severity="warn",
                      fix_hint="Remove it and keep the token server-side")
@@ -251,7 +259,7 @@ class SecurityAudit:
                 continue
             for m in re.finditer(r"""(?:==|!=|[<>]=?|\bmatch|\bin)\s*["']?\$\{([^}]*)\}|["']\$\{([^}]*)\}""", q):
                 expr = (m.group(1) or m.group(2) or "").strip()
-                if re.fullmatch(r"[A-Z][A-Z0-9_]*", expr):   # module constant, not input
+                if re.fullmatch(r"[A-Z][A-Z0-9_]*(?:\.\w+)*", expr):   # module constant (or a field of one), not input
                     continue
                 self.add("sec.25", "GROQ query built with template interpolation (GROQ injection): pass values as $params", f,
                          t.start() + m.start(), confidence="medium", fix_hint="client.fetch(`*[slug.current == $slug][0]`, { slug })")

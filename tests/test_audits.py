@@ -253,7 +253,15 @@ export async function del() { if (!getSessionCookie(await headers())) throw new 
         self.write("proxy.ts", """
 import { getSessionCookie } from "better-auth/cookies";
 export function proxy(req) { if (!getSessionCookie(req)) return NextResponse.redirect(new URL("/login", req.url)); }""")
+        # Cookie as a fast path, then the real session check: fine.
+        self.write("lib/session.ts", """
+import { getSessionCookie } from "better-auth/cookies";
+export async function requireSession(h) {
+  if (!getSessionCookie(h)) redirect("/login");
+  return await auth.api.getSession({ headers: h });
+}""")
         d = self.run_audit()
+        self.assertNotIn("sec.24", self.rules_in(d, "session.ts"))
         bad = [f for f in d["findings"] if f["rule"] == "sec.24" and f["file"] == "lib/auth.ts"]
         msgs = " | ".join(f["message"] for f in bad)
         for needle in ("disableCSRFCheck", "disableOriginCheck", "contains '*'", "useSecureCookies", "httpOnly: false",
@@ -318,6 +326,79 @@ export const url = (id) => fetch(`https://api.example.com/items/${id}`);""")
         self.assertTrue(any("Sanity token passed to a client" in m for m in prev))
         self.assertTrue(any("ignoreBrowserTokenWarning" in m for m in prev))
         self.assertEqual(sum("GROQ injection" in m for m in msgs("queries.ts")), 2)
+
+    def test_sanity_safe_patterns(self):
+        """Documented safe patterns stay quiet; the generic and aliased forms of the bad ones still fire."""
+        self.write("package.json", json.dumps({"name": "app", "dependencies": {"next": "16.1.0", "next-sanity": "11.0.0"}}))
+        safe = {
+            "app/blog/page.tsx": """
+import { draftMode } from "next/headers";
+export default async function Page() { const { isEnabled } = await draftMode(); if (!isEnabled) analytics.enable(); return null; }""",
+            "app/api/preview-auth/route.ts": """
+import { draftMode } from "next/headers";
+import { client } from "@/sanity/client";
+export async function GET(req) {
+  const session = await auth.api.getSession({ headers: req.headers });
+  if (!session) return new Response("no", { status: 401 });
+  const draft = await draftMode(); draft.enable(); return Response.redirect("/");
+}""",
+            "app/api/revalidate-hmac/route.ts": """
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { SanityDocument } from "next-sanity";
+export async function POST(req) {
+  const raw = await req.text();
+  const mac = createHmac("sha256", process.env.HOOK_KEY).update(raw).digest("hex");
+  if (!timingSafeEqual(Buffer.from(req.headers.get("x-sig") ?? ""), Buffer.from(mac))) return new Response("no", { status: 401 });
+  revalidateTag(JSON.parse(raw)._type, "max");
+}""",
+            "app/api/revalidate-bearer/route.ts": """
+import type { SanityDocument } from "next-sanity";
+export async function POST(req) {
+  if (req.headers.get("authorization") !== `Bearer ${process.env.REVALIDATE_TOKEN}`) return new Response("no", { status: 401 });
+  revalidateTag((await req.json())._type, "max");
+}""",
+            "app/api/revalidate-generic/route.ts": """
+import { parseBody } from "next-sanity/webhook";
+export async function POST(req) {
+  const { isValidSignature, body } = await parseBody<{ _type: string }>(
+    req,
+    process.env.SANITY_REVALIDATE_SECRET,
+  );
+  if (!isValidSignature) return new Response("no", { status: 401 });
+  revalidateTag(body._type, "max");
+}""",
+            "components/Form.tsx": """'use client';
+import { PortableText } from "next-sanity";
+export function Form() { const [s, set] = useState({ token: "", email: "" }); return null; }""",
+            "lib/queries.ts": """
+import { defineQuery } from "next-sanity";
+const POST_FIELDS = `_id, title`;
+export const POSTS = defineQuery(`*[_type == "${DOC_TYPES.post}"][0...12]{${POST_FIELDS}}`);
+export const page = (a, b) => `*[_type == "post"] | order(publishedAt desc)[${a}...${b}]`;
+export const err = (t) => `Unknown _type: ${t}`;""",
+        }
+        for path, text in safe.items():
+            self.write(path, text)
+        self.write("app/api/hook/route.ts", """
+import { parseBody } from "next-sanity/webhook";
+export async function POST(req) { const { body } = await parseBody<{ _type: string }>(req); revalidateTag(body._type, "max"); }""")
+        self.write("app/api/draft/route.ts", """
+import { draftMode } from "next/headers";
+import { client } from "@/sanity/client";
+export async function GET() {
+  if (process.env.NODE_ENV !== "production") console.log("draft");
+  const d = await draftMode(); d.enable(); return Response.redirect("/");
+}""")
+        self.write("components/Live.tsx", """'use client';
+import { client } from "@/sanity/client";
+const preview = client.withConfig({ token: process.env.NEXT_PUBLIC_SANITY_TOKEN });""")
+        d = self.run_audit()
+        msgs = lambda part: [f["message"] for f in d["findings"] if f["rule"] == "sec.25" and part in f["file"]]
+        for path in safe:
+            self.assertEqual(msgs(path), [], path)
+        self.assertTrue(any("parseBody() without" in m for m in msgs("api/hook/")))
+        self.assertTrue(any("Draft mode is enabled without" in m for m in msgs("api/draft/")))
+        self.assertTrue(any("Sanity token passed to a client" in m for m in msgs("Live.tsx")))
 
     def test_weak_random(self):
         self.write("lib/bad.ts", """
